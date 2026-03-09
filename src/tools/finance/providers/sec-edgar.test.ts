@@ -111,6 +111,30 @@ const TEN_Q_HTML = `
 </html>
 `;
 
+const TEN_K_WITH_TOC_HTML = `
+<html>
+  <body>
+    <h1>Form 10-K</h1>
+    <h2>Table of Contents</h2>
+    <p>Item 1. Business ............................................. 3</p>
+    <p>Item 1A. Risk Factors ........................................ 12</p>
+    <p>Item 1B. Unresolved Staff Comments ........................... 26</p>
+    <p>See Item 1A for additional discussion.</p>
+
+    <h2>Item 1. Business</h2>
+    <p>Core products include iPhone, Mac, and Services.</p>
+    <p>In this section we reference Item 1A in passing.</p>
+
+    <h2>Item 1A. Risk Factors</h2>
+    <p>Primary business risk is supply chain concentration and geopolitical volatility.</p>
+    <p>Additional risk includes demand variability across product cycles.</p>
+
+    <h2>Item 1B. Unresolved Staff Comments</h2>
+    <p>None.</p>
+  </body>
+</html>
+`;
+
 describe('SEC EDGAR provider', () => {
   let restoreFetch: (() => void) | null = null;
 
@@ -189,5 +213,31 @@ describe('SEC EDGAR provider', () => {
     expect(items[0]?.name).toBe('Part-1,Item-2');
     expect(String(items[0]?.content || '')).toContain("Management's Discussion and Analysis");
     expect(String(items[0]?.content || '')).toContain('Revenue growth was driven');
+  });
+
+  test('filters table-of-contents noise when extracting 10-K item sections', async () => {
+    restoreFetch = installMockFetch({
+      [CIK_TICKER_URL]: createJsonResponse(AAPL_TICKERS),
+      [SUBMISSIONS_URL]: createJsonResponse(AAPL_SUBMISSIONS),
+      [TEN_K_URL]: {
+        body: TEN_K_WITH_TOC_HTML,
+        contentType: 'text/html',
+      },
+    });
+
+    const result = await getSecFilingItems({
+      ticker: 'AAPL',
+      filing_type: '10-K',
+      accession_number: '0000320193-25-000079',
+      item: ['Item-1A'],
+    });
+
+    const items = (result.data.items as Array<Record<string, unknown>>) || [];
+    expect(items.length).toBe(1);
+
+    const content = String(items[0]?.content || '');
+    expect(content).toContain('Primary business risk is supply chain concentration');
+    expect(content).not.toContain('Table of Contents');
+    expect(content).not.toContain('........................................');
   });
 });

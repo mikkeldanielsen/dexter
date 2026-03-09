@@ -331,6 +331,117 @@ function findMatchIndices(text: string, regex: RegExp): number[] {
   return indices;
 }
 
+function lineBoundsAt(text: string, index: number): { start: number; end: number; line: string } {
+  const startBoundary = text.lastIndexOf('\n', index);
+  const endBoundary = text.indexOf('\n', index);
+  const start = startBoundary >= 0 ? startBoundary + 1 : 0;
+  const end = endBoundary >= 0 ? endBoundary : text.length;
+  return {
+    start,
+    end,
+    line: text.slice(start, end),
+  };
+}
+
+function isLikelyTocLine(line: string): boolean {
+  const normalized = line.replace(/\s+/g, ' ').trim();
+  if (!normalized) {
+    return false;
+  }
+  if (/\.{2,}/.test(normalized)) {
+    return true;
+  }
+  if (/\btable\s+of\s+contents\b/i.test(normalized)) {
+    return true;
+  }
+  if (normalized.length <= 140 && /\bitem\s+[0-9]/i.test(normalized) && /\s\d{1,4}\s*$/.test(normalized)) {
+    return true;
+  }
+  return false;
+}
+
+function isReferenceLine(line: string): boolean {
+  return /\b(see|refer(?:ring)?\s+to|as\s+described\s+in|discussed\s+in|provided\s+in)\s+item\b/i.test(
+    line
+  );
+}
+
+function headingPrefixRegex(token: string, expectedPart?: 'i' | 'ii'): RegExp {
+  const tokenPattern = /[a-z]$/i.test(token) ? `${token}\\b` : `${token}(?![a-z0-9])`;
+
+  if (!expectedPart) {
+    return new RegExp(`^\\s*(?:[-*]\\s*)?item\\s*${tokenPattern}`, 'i');
+  }
+
+  return new RegExp(
+    `^\\s*(?:[-*]\\s*)?(?:(?:part\\s+${expectedPart}\\b[\\s,.:;-]*)?item\\s*${tokenPattern})`,
+    'i'
+  );
+}
+
+function isLikelyHeadingIndex(
+  text: string,
+  index: number,
+  token: string,
+  expectedPart?: 'i' | 'ii'
+): boolean {
+  const { line } = lineBoundsAt(text, index);
+  const normalized = line.replace(/\s+/g, ' ').trim();
+
+  if (!normalized || normalized.length > 220) {
+    return false;
+  }
+  if (isLikelyTocLine(normalized) || isReferenceLine(normalized)) {
+    return false;
+  }
+
+  const lower = normalized.toLowerCase();
+  if (expectedPart === 'i' && /\bpart\s+ii\b/.test(lower)) {
+    return false;
+  }
+  if (expectedPart === 'ii' && /\bpart\s+i(?!i)\b/.test(lower)) {
+    return false;
+  }
+
+  return headingPrefixRegex(token, expectedPart).test(normalized);
+}
+
+function filterLikelyHeadingIndices(
+  text: string,
+  indices: number[],
+  token: string,
+  expectedPart?: 'i' | 'ii'
+): number[] {
+  const filtered = indices.filter((index) => isLikelyHeadingIndex(text, index, token, expectedPart));
+  return filtered.length > 0 ? filtered : indices;
+}
+
+function stripLikelyTableOfContents(text: string): string {
+  const lower = text.toLowerCase();
+  const tocIndex = lower.indexOf('table of contents');
+  if (tocIndex < 0) {
+    return text;
+  }
+
+  const itemOneIndices = findMatchIndices(text, /\bitem\s*1(?![a-z0-9])/gi);
+  const afterToc = itemOneIndices.filter((index) => index > tocIndex + 20);
+  if (afterToc.length >= 2) {
+    const candidate = afterToc[1];
+    if (candidate < text.length * 0.7) {
+      return text.slice(candidate);
+    }
+  }
+
+  if (afterToc.length === 1) {
+    const candidate = afterToc[0];
+    if (candidate > tocIndex + 500 && candidate < text.length * 0.7) {
+      return text.slice(candidate);
+    }
+  }
+
+  return text;
+}
+
 function sectionExcerpt(text: string): string {
   if (text.length <= MAX_SECTION_CHARS) {
     return text;
@@ -408,6 +519,7 @@ function extract10KSections(
   text: string,
   requestedItems: string[]
 ): { found: Array<{ name: string; content: string }>; missing: string[] } {
+  const mainText = stripLikelyTableOfContents(text);
   const catalog = TEN_K_ITEMS;
   const allHeadings: Array<{ item: string; index: number }> = [];
 
@@ -416,7 +528,8 @@ function extract10KSections(
     if (!token) {
       continue;
     }
-    const indices = findMatchIndices(text, itemHeadingRegex(token));
+    const rawIndices = findMatchIndices(mainText, itemHeadingRegex(token));
+    const indices = filterLikelyHeadingIndices(mainText, rawIndices, token);
     for (const index of indices) {
       allHeadings.push({ item: item.name, index });
     }
@@ -438,7 +551,7 @@ function extract10KSections(
     let bestSpan = -1;
     for (const start of candidates) {
       const next = allHeadings.find((entry) => entry.index > start);
-      const end = next ? next.index : text.length;
+      const end = next ? next.index : mainText.length;
       const span = end - start;
       if (span > bestSpan) {
         bestSpan = span;
@@ -447,8 +560,8 @@ function extract10KSections(
     }
 
     const next = allHeadings.find((entry) => entry.index > bestStart);
-    const end = next ? next.index : text.length;
-    const content = sectionExcerpt(text.slice(bestStart, end).trim());
+    const end = next ? next.index : mainText.length;
+    const content = sectionExcerpt(mainText.slice(bestStart, end).trim());
 
     if (!content) {
       missing.push(itemName);
@@ -464,11 +577,12 @@ function extract10QSections(
   text: string,
   requestedItems: string[]
 ): { found: Array<{ name: string; content: string }>; missing: string[] } {
-  const boundaries = bestPartBoundaries(text);
+  const mainText = stripLikelyTableOfContents(text);
+  const boundaries = bestPartBoundaries(mainText);
   const part1Start = boundaries?.part1Start ?? 0;
-  const part2Start = boundaries?.part2Start ?? Math.floor(text.length * 0.55);
-  const part1 = text.slice(part1Start, part2Start);
-  const part2 = text.slice(part2Start);
+  const part2Start = boundaries?.part2Start ?? Math.floor(mainText.length * 0.55);
+  const part1 = mainText.slice(part1Start, part2Start);
+  const part2 = mainText.slice(part2Start);
 
   const allPart1Tokens = TEN_Q_ITEMS
     .filter((item) => item.name.startsWith('Part-1'))
@@ -483,7 +597,9 @@ function extract10QSections(
   const collectHeadings = (segment: string, tokens: string[], offset: number): number[] => {
     const indices: number[] = [];
     for (const token of tokens) {
-      const matches = findMatchIndices(segment, itemHeadingRegex(token));
+      const expectedPart = offset === part1Start ? 'i' : 'ii';
+      const rawMatches = findMatchIndices(segment, itemHeadingRegex(token));
+      const matches = filterLikelyHeadingIndices(segment, rawMatches, token, expectedPart);
       for (const match of matches) {
         indices.push(match + offset);
       }
@@ -508,7 +624,11 @@ function extract10QSections(
     const inPart1 = itemName.startsWith('Part-1');
     const segment = inPart1 ? part1 : part2;
     const segmentOffset = inPart1 ? part1Start : part2Start;
-    const candidates = findMatchIndices(segment, itemHeadingRegex(token)).map((idx) => idx + segmentOffset);
+    const expectedPart = inPart1 ? 'i' : 'ii';
+    const rawCandidates = findMatchIndices(segment, itemHeadingRegex(token));
+    const candidates = filterLikelyHeadingIndices(segment, rawCandidates, token, expectedPart).map(
+      (idx) => idx + segmentOffset
+    );
 
     if (candidates.length === 0) {
       missing.push(itemName);
@@ -520,7 +640,7 @@ function extract10QSections(
 
     for (const start of candidates) {
       const next = allHeadings.find((heading) => heading > start);
-      const end = next ?? text.length;
+      const end = next ?? mainText.length;
       const span = end - start;
       if (span > bestSpan) {
         bestSpan = span;
@@ -529,8 +649,8 @@ function extract10QSections(
     }
 
     const next = allHeadings.find((heading) => heading > bestStart);
-    const end = next ?? text.length;
-    const content = sectionExcerpt(text.slice(bestStart, end).trim());
+    const end = next ?? mainText.length;
+    const content = sectionExcerpt(mainText.slice(bestStart, end).trim());
     if (!content) {
       missing.push(itemName);
       continue;
