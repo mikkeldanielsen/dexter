@@ -2,23 +2,15 @@ import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
 import { callApi } from './api.js';
 import { formatToolResult } from '../types.js';
+import { SEC_FILING_ITEM_TYPES, type FilingItemTypes, type FilingItemType } from './providers/sec-edgar.js';
 
 // Types for filing item metadata
-export interface FilingItemType {
-  name: string;        // e.g., "Item-1", "Part-1,Item-2"
-  title: string;       // e.g., "Business", "MD&A"
-  description: string; // e.g., "Detailed overview of the company's operations..."
-}
-
-export interface FilingItemTypes {
-  '10-K': FilingItemType[];
-  '10-Q': FilingItemType[];
-}
+export type { FilingItemType, FilingItemTypes };
 
 let cachedItemTypes: FilingItemTypes | null = null;
 
 /**
- * Fetches canonical item type names from the API.
+ * Fetches canonical item type names from the local SEC catalog.
  * Used to provide the inner LLM with exact item names for selective retrieval.
  */
 export async function getFilingItemTypes(): Promise<FilingItemTypes> {
@@ -26,13 +18,8 @@ export async function getFilingItemTypes(): Promise<FilingItemTypes> {
     return cachedItemTypes;
   }
 
-  const response = await fetch('https://api.financialdatasets.ai/filings/items/types/');
-  if (!response.ok) {
-    throw new Error(`[Financial Datasets API] Failed to fetch filing item types: ${response.status}`);
-  }
-  const itemTypes = (await response.json()) as FilingItemTypes;
-  cachedItemTypes = itemTypes;
-  return itemTypes;
+  cachedItemTypes = SEC_FILING_ITEM_TYPES;
+  return cachedItemTypes;
 }
 
 const FilingsInputSchema = z.object({
@@ -156,4 +143,3 @@ export const get8KFilingItems = new DynamicStructuredTool({
     return formatToolResult(data, [url]);
   },
 });
-

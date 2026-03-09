@@ -37,7 +37,8 @@ Dexter takes complex financial questions and turns them into clear, step-by-step
 
 - [Bun](https://bun.com) runtime (v1.0 or higher)
 - OpenAI API key (get [here](https://platform.openai.com/api-keys))
-- Financial Datasets API key (get [here](https://financialdatasets.ai))
+- Yahoo Finance market data (default, no API key required)
+- Financial Datasets API key (optional fallback, get [here](https://financialdatasets.ai))
 - Exa API key (get [here](https://exa.ai)) - optional, for web search
 
 #### Installing Bun
@@ -84,8 +85,12 @@ cp env.example .env
 # XAI_API_KEY=your-xai-api-key (optional)
 # OPENROUTER_API_KEY=your-openrouter-api-key (optional)
 
-# Institutional-grade market data for agents; AAPL, NVDA, MSFT are free
+# Yahoo Finance is the default market data provider (no key required)
+# Optional override: FINANCE_PROVIDER=yahoo (default) or financialdatasets
+# Optional fallback provider:
 # FINANCIAL_DATASETS_API_KEY=your-financial-datasets-api-key
+# Optional SEC EDGAR identity header for filing requests
+# SEC_API_USER_AGENT="Dexter/1.0 (you@example.com)"
 
 # (Optional) If using Ollama locally
 # OLLAMA_BASE_URL=http://127.0.0.1:11434

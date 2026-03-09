@@ -4,7 +4,7 @@ import { callApi } from './api.js';
 import { formatToolResult } from '../types.js';
 
 export const STOCK_PRICE_DESCRIPTION = `
-Fetches current stock price snapshots for equities, including open, high, low, close prices, volume, and market cap. Powered by Financial Datasets.
+Fetches current stock price snapshots for equities, including open, high, low, close prices, volume, and market cap. Powered by Yahoo Finance.
 `.trim();
 
 const StockPriceInputSchema = z.object({
